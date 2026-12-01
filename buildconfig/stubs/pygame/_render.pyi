@@ -16,10 +16,8 @@ class Renderer:
     def __init__(
         self,
         window: Window,
-        index: int = -1,
-        accelerated: int = -1,
-        vsync: bool = False,
-        target_texture: bool = False,
+        driver: str | int | None = None,
+        vsync: int | bool = False,
     ) -> None: ...
     def blit(
         self,
@@ -63,6 +61,16 @@ class Renderer:
     def target(self) -> "Texture": ...
     @target.setter
     def target(self, value: "Texture") -> None: ...
+    @property
+    def name(self) -> str:
+        """Get the Renderer's name.
+
+        The name is a lowercase ASCII identifier corresponding to the name of the driver
+        chosen during initialization. Call :func:`pygame._render.get_driver_names()`
+        for a list of available driver names.
+
+        .. versionadded:: 3.0.0
+        """
     @classmethod
     def compose_custom_blend_mode(
         cls, color_mode: SequenceLike[int], alpha_mode: SequenceLike[int]

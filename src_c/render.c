@@ -545,29 +545,74 @@ renderer_set_target(pgRendererObject *self, PyObject *arg, void *closure)
     }
 }
 
+static PyObject *
+renderer_get_name(pgRendererObject *self, void *closure)
+{
+    const char *name = SDL_GetRendererName(self->renderer);
+    if (name == NULL) {
+        return RAISE(pgExc_SDLError, SDL_GetError());
+    }
+    return PyUnicode_FromString(name);
+}
+
 static int
 renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
 {
+    // TODO: specify in the docs that VSync is only a request that might differ
+    // from Renderer.vsync
+    if (self->renderer != NULL) {
+        RAISERETURN(PyExc_RuntimeError,
+                    "Renderer has already been initialized", -1);
+    }
+
     SDL_Renderer *renderer = NULL;
     pgWindowObject *window;
-    int index = -1;
-    int accelerated = -1;
-    int vsync = 0;
-    int target_texture = 0;
+    PyObject *driver_obj = Py_None;
+    PyObject *vsync_obj = NULL;
+    const char *name;
+    int vsync;
 
-    char *keywords[] = {"window", "index",          "accelerated",
-                        "vsync",  "target_texture", NULL};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O!|iipp", keywords,
-                                     &pgWindow_Type, &window, &index,
-                                     &accelerated, &vsync, &target_texture)) {
+    char *keywords[] = {"window", "driver", "vsync", NULL};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O!|OO", keywords,
+                                     &pgWindow_Type, &window, &driver_obj,
+                                     &vsync_obj)) {
         return -1;
     }
 
-    const char *name = NULL;
-    if (index != -1) {
-        name = SDL_GetRenderDriver(index);
+    if (Py_IsNone(driver_obj)) {
+        name = NULL;
+    }
+    else if (PyUnicode_Check(driver_obj)) {
+        name = PyUnicode_AsUTF8(driver_obj);
+        if (name == NULL) {
+            return -1; /* exception already set */
+        }
+    }
+    else if (PyLong_Check(driver_obj) && !PyBool_Check(driver_obj)) {
+        int driver_index = PyLong_AsLong(driver_obj);
+        if (driver_index == -1 && PyErr_Occurred()) {
+            return -1; /* exception already set */
+        }
+        name = SDL_GetRenderDriver(driver_index);
         if (name == NULL) {
             RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
+        }
+    }
+    else {
+        RAISERETURN(PyExc_TypeError,
+                    "driver must be of type str, int, or None", -1);
+    }
+
+    if (vsync_obj == NULL || Py_IsFalse(vsync_obj)) {
+        vsync = 0;
+    }
+    else if (Py_IsTrue(vsync_obj)) {
+        vsync = 1;
+    }
+    else {
+        vsync = PyLong_AsLong(vsync_obj);
+        if (vsync == -1 && PyErr_Occurred()) {
+            return -1; /* exception already set */
         }
     }
 
@@ -581,15 +626,17 @@ renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
         SDL_DestroyProperties(create_props);
         RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
     }
-    if (!SDL_SetStringProperty(create_props,
-                               SDL_PROP_RENDERER_CREATE_NAME_STRING, name)) {
-        SDL_DestroyProperties(create_props);
-        RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
+    if (name != NULL) {
+        if (!SDL_SetStringProperty(
+                create_props, SDL_PROP_RENDERER_CREATE_NAME_STRING, name)) {
+            SDL_DestroyProperties(create_props);
+            RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
+        }
     }
-    if (vsync) {
+    if (vsync_obj != NULL) {
         if (!SDL_SetNumberProperty(
                 create_props, SDL_PROP_RENDERER_CREATE_PRESENT_VSYNC_NUMBER,
-                1)) {
+                vsync)) {
             SDL_DestroyProperties(create_props);
             RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
         }
@@ -601,10 +648,12 @@ renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
         RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
     }
 
-#if SDL_VERSION_ATLEAST(3, 4, 0)
-    SDL_SetDefaultTextureScaleMode(renderer, SDL_SCALEMODE_NEAREST);
-#endif
+    if (!SDL_SetDefaultTextureScaleMode(renderer, SDL_SCALEMODE_NEAREST)) {
+        SDL_DestroyRenderer(renderer);
+        RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
+    }
 
+    Py_INCREF(window);
     self->renderer = renderer;
     self->window = window;
     self->target = NULL;
@@ -615,8 +664,11 @@ renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
 static void
 renderer_dealloc(pgRendererObject *self, PyObject *_null)
 {
-    if (!self->_is_borrowed && self->renderer) {
-        SDL_DestroyRenderer(self->renderer);
+    if (!self->_is_borrowed) {
+        Py_DECREF(self->window);
+        if (self->renderer) {
+            SDL_DestroyRenderer(self->renderer);
+        }
     }
     Py_TYPE(self)->tp_free(self);
 }
@@ -1139,14 +1191,6 @@ texture_init(pgTextureObject *self, PyObject *args, PyObject *kwargs)
         RENDERER_PROPERTY_ERROR_CHECK(
             SDL_SetTextureScaleMode(self->texture, scale_quality))
     }
-    else {
-#if !SDL_VERSION_ATLEAST(3, 4, 0)
-        /* retain the default scale mode when
-        SDL_SetDefaultTextureScaleMode isn't available */
-        RENDERER_PROPERTY_ERROR_CHECK(
-            SDL_SetTextureScaleMode(self->texture, SDL_SCALEMODE_NEAREST))
-#endif
-    }
     self->width = width;
     self->height = height;
     return 0;
@@ -1230,6 +1274,7 @@ static PyGetSetDef renderer_getset[] = {
      DOC_SDL2_VIDEO_RENDERER_SCALE, NULL},
     {"target", (getter)renderer_get_target, (setter)renderer_set_target,
      DOC_SDL2_VIDEO_RENDERER_TARGET, NULL},
+    {"name", (getter)renderer_get_name, (setter)NULL, "", NULL},
     {NULL, 0, NULL, NULL, NULL}};
 
 static PyMethodDef texture_methods[] = {
