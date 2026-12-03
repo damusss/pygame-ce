@@ -16,7 +16,7 @@ class Renderer:
     def __init__(
         self,
         window: Window,
-        driver: str | int | None = None,
+        driver: str | SequenceLike[str] | int | None = None,
         vsync: int | bool = False,
     ) -> None: ...
     def blit(
@@ -62,12 +62,12 @@ class Renderer:
     @target.setter
     def target(self, value: "Texture") -> None: ...
     @property
-    def name(self) -> str:
-        """Get the Renderer's name.
+    def driver(self) -> str:
+        """Get the Renderer's driver name.
 
-        The name is a lowercase ASCII identifier corresponding to the name of the driver
-        chosen during initialization. Call :func:`pygame._render.get_driver_names()`
-        for a list of available driver names.
+        The driver name is a lowercase ASCII identifier corresponding to the driver
+        chosen during initialization. Call :func:`pygame._render.get_drivers()` for
+        a list of available driver names.
 
         .. versionadded:: 3.0.0
         """

@@ -39,6 +39,20 @@ class RendererTest(unittest.TestCase):
         self.renderer.clear()
         self.renderer.draw_color = init_draw_color
 
+    def test_init_driver(self):
+        drivers = _render.get_drivers()
+        if not drivers:
+            return
+
+        for driver in [drivers[0], 0, drivers]:
+            win = pygame.Window(size=(100, 100))
+            try:
+                _render.Renderer(win, driver=driver)
+            except pygame.error:
+                # driver could not be functional, but no ValueError
+                # or TypeError should ever raise
+                pass
+
     def test_to_surface(self):
         self.renderer.draw_color = "YELLOW"
         self.renderer.draw_point((10, 10))  # assumes Renderer.draw_point works
@@ -234,6 +248,15 @@ class RendererTest(unittest.TestCase):
         self.assertEqual(self.renderer.draw_color, pygame.Color(0, 0, 0, 0))
         self.renderer.draw_color = "YELLOW"
         self.assertEqual(self.renderer.draw_color, pygame.Color(255, 255, 0, 255))
+
+    def test_driver(self):
+        driver = self.renderer.driver
+        self.assertIsInstance(driver, str)
+        self.assertEqual(driver, driver.lower())
+        self.assertTrue(
+            driver.isascii(), "Renderer.driver must be a low-ASCII identifier"
+        )
+        self.assertIn(driver, _render.get_drivers())
 
     @unittest.skipIf(IS_PYPY, "PyPy doesn't have sys.getrefcount")
     def test_refcount_from_window(self):

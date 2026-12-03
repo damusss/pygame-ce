@@ -546,13 +546,13 @@ renderer_set_target(pgRendererObject *self, PyObject *arg, void *closure)
 }
 
 static PyObject *
-renderer_get_name(pgRendererObject *self, void *closure)
+renderer_get_driver(pgRendererObject *self, void *closure)
 {
-    const char *name = SDL_GetRendererName(self->renderer);
-    if (name == NULL) {
+    const char *driver = SDL_GetRendererName(self->renderer);
+    if (driver == NULL) {
         return RAISE(pgExc_SDLError, SDL_GetError());
     }
-    return PyUnicode_FromString(name);
+    return PyUnicode_FromString(driver);
 }
 
 static int
@@ -579,6 +579,7 @@ renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
         return -1;
     }
 
+    PyObject *joined_name = NULL;
     if (Py_IsNone(driver_obj)) {
         name = NULL;
     }
@@ -598,9 +599,36 @@ renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
             RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
         }
     }
+    else if (PySequence_Check(driver_obj)) {
+        Py_ssize_t length = PySequence_Length(driver_obj);
+        if (length == -1) {
+            return -1; /* exception already set */
+        }
+        if (length == 0) {
+            RAISERETURN(PyExc_ValueError, "driver sequence cannot be empty",
+                        -1);
+        }
+
+        PyObject *sep = PyUnicode_FromString(",");
+        if (sep == NULL) {
+            return -1; /* exception already set */
+        }
+        joined_name = PyUnicode_Join(sep, driver_obj);
+        Py_DECREF(sep);
+        if (joined_name == NULL) {
+            return -1; /* exception already set */
+        }
+
+        name = PyUnicode_AsUTF8(joined_name);
+        if (name == NULL) {
+            Py_DECREF(joined_name);
+            return -1; /* exception already set */
+        }
+    }
     else {
-        RAISERETURN(PyExc_TypeError,
-                    "driver must be of type str, int, or None", -1);
+        RAISERETURN(
+            PyExc_TypeError,
+            "driver must be of type str, SequenceLike[str], int, or None", -1);
     }
 
     if (vsync_obj == NULL || Py_IsFalse(vsync_obj)) {
@@ -612,27 +640,32 @@ renderer_init(pgRendererObject *self, PyObject *args, PyObject *kwargs)
     else {
         vsync = PyLong_AsLong(vsync_obj);
         if (vsync == -1 && PyErr_Occurred()) {
+            Py_XDECREF(joined_name);
             return -1; /* exception already set */
         }
     }
 
     SDL_PropertiesID create_props = SDL_CreateProperties();
     if (create_props == 0) {
+        Py_XDECREF(joined_name);
         RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
     }
     if (!SDL_SetPointerProperty(create_props,
                                 SDL_PROP_RENDERER_CREATE_WINDOW_POINTER,
                                 window->_win)) {
         SDL_DestroyProperties(create_props);
+        Py_XDECREF(joined_name);
         RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
     }
     if (name != NULL) {
         if (!SDL_SetStringProperty(
                 create_props, SDL_PROP_RENDERER_CREATE_NAME_STRING, name)) {
             SDL_DestroyProperties(create_props);
+            Py_XDECREF(joined_name);
             RAISERETURN(pgExc_SDLError, SDL_GetError(), -1);
         }
     }
+    Py_XDECREF(joined_name);
     if (vsync_obj != NULL) {
         if (!SDL_SetNumberProperty(
                 create_props, SDL_PROP_RENDERER_CREATE_PRESENT_VSYNC_NUMBER,
@@ -1274,7 +1307,7 @@ static PyGetSetDef renderer_getset[] = {
      DOC_SDL2_VIDEO_RENDERER_SCALE, NULL},
     {"target", (getter)renderer_get_target, (setter)renderer_set_target,
      DOC_SDL2_VIDEO_RENDERER_TARGET, NULL},
-    {"name", (getter)renderer_get_name, (setter)NULL, "", NULL},
+    {"driver", (getter)renderer_get_driver, (setter)NULL, "", NULL},
     {NULL, 0, NULL, NULL, NULL}};
 
 static PyMethodDef texture_methods[] = {
